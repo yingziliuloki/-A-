@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {openDb} from './local-db.mjs';
+import worker from '../dist/server/index.js';
+import {defaults,validSettings,evaluate,adjustedMetrics,allowed,periodState} from '../src/rules.mjs';
+const db=openDb(), origin='https://unit.invalid', ctx={DB:db};
+async function call(route,body,user=true){return worker.fetch(new Request(origin+route,{method:body?'POST':'GET',headers:{...(user?{'oai-authenticated-user-id':'local-test'}:{}),origin,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}),ctx)}
+assert.equal((await call('/api/state',null,false)).status,401);
+assert.equal((await call('/api/state')).status,200);
+assert.equal((await call('/api/settings',{...defaults,version:0})).status,200);
+assert.equal((await call('/api/settings',{...defaults,version:0})).status,409);
+const s={exchange:'SH',kind:'A股',name:'单元测试',code:'123456',province:'浙江',board:'主板',listed:'2025-01-02',issue:20,history:[['2025-01-02',20,20,21,18,200],['2025-01-03',10,10,11,9,100]]};
+assert.equal(allowed({...s,exchange:'BJ'},defaults),false);assert.equal(allowed({...s,board:'科创板'},defaults),false);
+assert.equal(adjustedMetrics(s,{'2025-01-02':1,'2025-01-03':2}).discount,0);
+assert.equal(evaluate(s,defaults,'2025-02-01','2025-01-31').state,'数据待核实');
+assert.equal(validSettings({...defaults,periods:[['02-30','04-30'],...defaults.periods.slice(1)]}),false);
+assert.equal(periodState(defaults,'2026-12-11').next.start,'2027-02-01');
+const r=await call('/api/research',{code:'123456',watch:true});assert.equal(r.status,400);
+assert.equal((await call('/api/ingest',{type:'catalog'})).status,404);
+console.log('PASS authentication, rule version race, missing-data gate, market permissions, split adjustment, calendar rollover, input and write protection');
