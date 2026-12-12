@@ -1,18 +1,13 @@
-const loginPage = error => new Response('<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>登录 · A股周期观察台</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#edf3f4;color:#193744;font:16px/1.6 system-ui,sans-serif}main{padding:32px;width:min(90vw,410px);background:white;border-top:5px solid #227f72;border-radius:10px;box-shadow:0 10px 40px #17394312}h1{font-size:28px;margin:0}p{color:#5a7078}label{display:grid;gap:5px}input,button{width:100%;font:inherit;padding:10px;border-radius:5px;border:1px solid #a6babe}button{margin-top:16px;background:#136e62;color:white;border:0}small{color:#943620}</style><main><h1>A股周期观察台</h1><p>登录私人研究空间</p><form action="/login" method="post"><label>访问口令或手机登录码<input name="password" type="password" required autocomplete="current-password"></label>'+(error?'<small>口令不正确，或手机登录码已失效。</small>':'')+'<button>登录</button></form></main></html>',{status:401,headers:{'content-type':'text/html;charset=utf-8','cache-control':'no-store','referrer-policy':'same-origin',"content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"}});
+const loginPage = error => new Response('<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>登录 · A股周期观察台</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#edf3f4;color:#193744;font:16px/1.6 system-ui,sans-serif}main{padding:32px;width:min(90vw,410px);background:white;border-top:5px solid #227f72;border-radius:10px;box-shadow:0 10px 40px #17394312}h1{font-size:28px;margin:0}p{color:#5a7078}label{display:grid;gap:5px}input,button{width:100%;font:inherit;padding:10px;border-radius:5px;border:1px solid #a6babe}button{margin-top:16px;background:#136e62;color:white;border:0}small{color:#943620}</style><main><h1>A股周期观察台</h1><p>登录管理后台</p><form action="/login" method="post"><label>管理口令<input name="password" type="password" required autocomplete="current-password"></label>'+(error?'<small>管理口令不正确。</small>':'')+'<button>登录</button></form></main></html>',{status:error?401:200,headers:{'content-type':'text/html;charset=utf-8','cache-control':'no-store','referrer-policy':'same-origin',"content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"}});
 const sessionCookie='__Host-research';
 async function pagesHandler(request,env) {
  const url=new URL(request.url), method=request.method, secureHeaders={'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin'};
- if(!env.LOGIN_DIGEST||!env.SYNC_DIGEST)return new Response('私人访问尚未配置',{status:503,headers:secureHeaders});
+ if(method==='GET'&&url.pathname==='/login')return Response.redirect(url.origin+'/',302);
  if(url.pathname==='/login'&&method==='POST'){
   if(request.headers.get('origin')!==url.origin)return new Response('来源校验失败',{status:403});
   const pass=(await request.formData()).get('password');
   if(typeof pass!=='string'||pass.length>100)return loginPage(true);
-  if(await digest(pass)!==env.LOGIN_DIGEST){
-   const code=pass.trim().toUpperCase().replace(/[\s-]/g,'');
-   if(!/^[0-9A-F]{16}$/.test(code))return loginPage(true);
-   const used=await stmt(env.DB,"DELETE FROM kv WHERE k='phone-login' AND json_extract(value,'$.digest')=? AND json_extract(value,'$.expires')>?",await digest(code),Date.now()).run();
-   if(!used.meta.changes)return loginPage(true);
-  }
+  if(await digest(pass)!==env.LOGIN_DIGEST)return loginPage(true);
   const token=crypto.randomUUID()+crypto.randomUUID(),until=Date.now()+7*86400000;
   await env.DB.batch([stmt(env.DB,'DELETE FROM sessions WHERE expires<=?',Date.now()),stmt(env.DB,'INSERT INTO sessions VALUES(?,?)',await digest(token),until)]);
   return new Response(null,{status:303,headers:{...secureHeaders,location:'/','set-cookie':sessionCookie+'='+token+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800'}});
@@ -21,12 +16,14 @@ async function pagesHandler(request,env) {
  const machine=!!incoming && await digest(incoming)===env.SYNC_DIGEST && ['/api/ingest','/api/report','/api/state','/api/config','/api/log','/api/source-status'].includes(url.pathname);
  const match=request.headers.get('cookie')?.match(/(?:^|;\s*)__Host-research=([a-f\d-]{72})(?:;|$)/);
  const session=match?await first(env.DB,'SELECT digest FROM sessions WHERE digest=? AND expires>?',await digest(match[1]),Date.now()):null;
- if(!session&&!machine)return url.pathname.startsWith('/api/')?json({error:'请先登录'},401):loginPage(false);
- if(session&&url.pathname==='/api/phone-login'&&method==='POST'){
-  if(request.headers.get('origin')!==url.origin)return json({},403);
-  const code=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
-  await put(env.DB,'phone-login',{digest:await digest(code),expires:Date.now()+600000}).run();
-  return json({code:code.match(/.{4}/g).join('-')});
+ if(method==='GET'&&url.pathname==='/admin')return session?Response.redirect(url.origin+'/',302):loginPage(false);
+ if(method==='GET'&&url.pathname==='/'){
+  const account=session?'<span>私人研究空间</span><form method=post action=/logout><button class=link>退出管理</button></form>':'<a class=link href=/admin>管理入口</a>';
+  return new Response(PAGE.replace('●　私人研究空间</div></aside>',account+'</div></aside>'),{headers:{...secureHeaders,'content-type':'text/html;charset=utf-8'}});
+ }
+ if(!session&&!machine){
+  if(method==='GET'&&['/api/state','/api/stock','/api/history'].includes(url.pathname))return dispatch(request,env,{viewer:true,user:null,machine:false});
+  return json({error:'此操作需要管理权限'},401);
  }
  if(machine&&url.pathname==='/api/source-status'){
   const probe=async fn=>{try{return await fn()}catch(e){return {error:e.message}}};

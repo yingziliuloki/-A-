@@ -5,7 +5,6 @@
 .row,.tip,.empty,.foot{overflow-wrap:anywhere}
 .private .link{color:#bce4df;min-height:40px}
 .private span,.private form{display:block}
-.pair-code{font:600 clamp(18px,4vw,28px)/1.6 ui-monospace,monospace;letter-spacing:.04em;color:#096c60;overflow-wrap:anywhere}
 @media(max-width:670px){
  aside .brand{margin:0;min-height:44px}
  #menu{display:block;margin-left:auto;min-height:44px;border:1px solid #536c75;border-radius:6px;background:transparent;color:#e9f5f5;padding:7px 12px;font-size:14px}

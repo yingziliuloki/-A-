@@ -25,16 +25,21 @@ async function saveStock(db,s){
  brief.nextUnlock=unlocks?.map(u=>u.FREE_DATE.slice(0,10)).sort()[0]||null;
  await stmt(db,'INSERT INTO obs(code,brief,detail) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET brief=excluded.brief,detail=excluded.detail',s.code,JSON.stringify(brief),JSON.stringify({history,financialHistory,factors,news,unlocks})).run();
 }
-async function getState(db){
+const publicReportKinds=['隔夜公告','盘前摘要','午盘行情','收盘行情','增量日报','完整周报','月度报告','公告财报','上线核验'];
+const publicReportClause='kind IN ('+publicReportKinds.map(()=>'?').join(',')+')';
+const marketFields=['code','name','exchange','board','province','industry','listed','date','close','report','disclosed','issue','cap','pe','earnings','adjustedEarnings','cash','debt','growth','nextUnlock','events','sources','warnings','collected'];
+async function getState(db,readOnly=false){
  const date=shanghai(), now=new Date(Date.now()+28800000),month=date.slice(0,7),calendarRows=await all(db,"SELECT value FROM kv WHERE k LIKE 'cal-%' ORDER BY k DESC LIMIT 3");
  const days=Object.assign({},...calendarRows.map(r=>parse(r.value).days));
  const expectedClose=Object.keys(days).filter(d=>days[d]&&(d<date||(d===date&&now.getUTCHours()>=15))).sort().at(-1);
  const settings=await config(db), metaDay=await get(db,'catalog-date');
- const input=await all(db,'SELECT c.code,c.meta,o.brief,r.note,r.watch,r.review FROM company c LEFT JOIN obs o USING(code) LEFT JOIN research r USING(code) WHERE c.active=1 ORDER BY c.code');
+ const privateColumns=readOnly?'':'r.note,r.watch,';
+ const input=await all(db,'SELECT c.code,c.meta,o.brief,'+privateColumns+'r.review FROM company c LEFT JOIN obs o USING(code) LEFT JOIN research r USING(code) WHERE c.active=1 ORDER BY c.code');
  const stocks=input.map(row=>{
    const s={...parse(row.brief),...parse(row.meta)},ev=parse(row.review)||{};
    const result=evaluate(s,settings,date,expectedClose,ev);
    if((!Object.hasOwn(days,date)||metaDay!==date)&&result.state==='全部条件通过')result.state='数据待核实';
+   if(readOnly)return {...Object.fromEntries(marketFields.map(k=>[k,s[k]])),...result};
    return {...s,...result,watch:!!row.watch,note:row.note||'',review:ev};
  });
  const latest=stocks.map(s=>s.collected).filter(Boolean).sort().at(-1);
@@ -43,8 +48,12 @@ async function getState(db){
  const passed=stocks.filter(x=>x.state==='全部条件通过'),changes=yesterday?{
    added:passed.filter(x=>!yesterday.some(y=>y.code===x.code)).length,
    removed:yesterday.filter(y=>!passed.some(x=>x.code===y.code)).length}:null;
+ const summary={readOnly,date,changes,trade:days[date]??null,expectedClose,latest,metaDay,stocks,period:periodState(settings,date)};
+ const reportList='SELECT id,at,kind,version FROM reports';
+ const newest=' ORDER BY at DESC LIMIT 100';
+ if(readOnly)return {...summary,settings:{periods:settings.periods,version:settings.version},reports:await all(db,reportList+' WHERE '+publicReportClause+newest,...publicReportKinds)};
  const themes=await all(db,'SELECT theme.* FROM theme JOIN company USING(code) WHERE active=1');
- return {date,changes,trade:days[date]??null,expectedClose,latest,metaDay,stocks,settings,themes:themes.filter(t=>stocks.some(s=>s.code===t.code&&allowed(s,settings))),period:periodState(settings,date),reports:await all(db,'SELECT id,at,kind,version FROM reports ORDER BY at DESC LIMIT 100'),jobs:await all(db,'SELECT id,at,kind,state,cursor,message FROM jobs ORDER BY at DESC LIMIT 32'),notices:await all(db,'SELECT * FROM notice ORDER BY at DESC LIMIT 100')};
+ return {...summary,settings,themes:themes.filter(t=>stocks.some(s=>s.code===t.code&&allowed(s,settings))),reports:await all(db,reportList+newest),jobs:await all(db,'SELECT id,at,kind,state,cursor,message FROM jobs ORDER BY at DESC LIMIT 32'),notices:await all(db,'SELECT * FROM notice ORDER BY at DESC LIMIT 100')};
 }
 export async function report(db,kind,id){
  const s=await getState(db),at=stamp(), key=id||s.date+'/'+kind+'/v'+s.settings.version;
@@ -110,13 +119,21 @@ async function dispatch(request,env,access) {
  const user=access?access.user:request.headers.get('oai-authenticated-user-id');
  const proof=request.headers.get('x-research-writer');
  const machine=access?access.machine:!!proof&&await digest(proof)===writerHash;
- if(!user&&!machine)return new Response('请使用网站所有者的 ChatGPT 账号登录。',{status:401});
+ const readOnly=access?.viewer===true;
+ if(readOnly && request.method!=='GET')return json({error:'此操作需要管理权限'},401);
+ if(!user&&!machine&&!readOnly)return new Response('请使用网站所有者的 ChatGPT 账号登录。',{status:401});
  if(request.method==='POST'&&!machine&&(request.headers.get('origin')!==url.origin||!request.headers.get('content-type')?.includes('application/json')))return json({error:'来源校验失败'},403);
  if(request.method==='GET'){
    if(path==='/')return new Response(PAGE,{headers:{'content-type':'text/html;charset=utf-8','cache-control':'private, no-store','referrer-policy':'same-origin','x-content-type-options':'nosniff'}});
-   if(path==='/api/state')return json(await getState(db));
+   if(path==='/api/state')return json(await getState(db,readOnly));
    if(path==='/api/stock'){const r=await first(db,'SELECT detail FROM obs JOIN company USING(code) WHERE code=? AND active=1',url.searchParams.get('code'));return json(r?parse(r.detail):{},r?200:404)}
-   if(path==='/api/history'){const r=await first(db,'SELECT * FROM reports WHERE id=?',url.searchParams.get('id'));return json(r?{...r,rows:parse(r.rows)}:{},r?200:404)}
+   if(path==='/api/history'){
+     const sql='SELECT id,at,kind,version,rows FROM reports WHERE id=?', id=url.searchParams.get('id');
+     const r=readOnly?await first(db,sql+' AND '+publicReportClause,id,...publicReportKinds):await first(db,sql,id);
+     if(!r)return json({},404);
+     const rows=parse(r.rows);
+     return json({...r,rows:readOnly?rows.map(({code,name,date,close,state})=>({code,name,date,close,state})):rows});
+   }
    return json({},404);
  }
  if(request.method!=='POST')return json({},405);

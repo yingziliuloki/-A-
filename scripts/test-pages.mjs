@@ -16,25 +16,43 @@ function request(path, options) {
 function login(password) {
   return request('/login', {method: 'POST', headers: {origin}, body: new URLSearchParams({password})});
 }
-const gate = await request('/');
-assert.equal(gate.status, 401);
-assert.equal(gate.headers.get('referrer-policy'), 'same-origin');
-const primary = await login(pass);
-assert.equal(primary.status, 303);
-const cookie = primary.headers.get('set-cookie').split(';')[0];
-const home = await request('/', {headers: {cookie}});
-assert.equal(home.status, 200);
-assert.equal(home.headers.get('referrer-policy'), 'same-origin');
-assert.equal((await request('/api/phone-login', {method:'POST', headers:{cookie,origin:'https://other.example'}})).status,403);
-const issue = () => request('/api/phone-login', {method:'POST', headers:{cookie,origin}}).then(r=>r.json());
-const first = await issue(), second = await issue();
-assert.equal((await login(first.code)).status,401);
-assert.equal((await login(second.code)).status,303);
-assert.equal((await login(second.code)).status,401);
-const expired = await issue();
-await env.DB.prepare("UPDATE kv SET value=json_set(value,'$.expires',0) WHERE k='phone-login'").run();
-assert.equal((await login(expired.code)).status,401);
-const logout = await request('/logout',{method:'POST',headers:{cookie,origin}});
-assert.equal(logout.status,303);
-assert.equal((await request('/api/state',{headers:{cookie}})).status,401);
-console.log('PASS Pages form origin policy, authenticated phone code issuance, replacement, single use, expiry and logout');
+const db=env.DB;
+const meta={code:'600001',name:'测试',listed:'2025-02-05',province:'浙江',kind:'A股',exchange:'SH',board:'主板'};
+await db.prepare('INSERT INTO company VALUES(?,?,1)').bind(meta.code,JSON.stringify(meta)).run();
+await db.prepare('INSERT INTO research VALUES(?,?,1,?)').bind(meta.code,'private test note','{"source":"https://private.example"}').run();
+const rows=JSON.stringify([{code:meta.code,name:meta.name,date:'2026-12-11',close:10,state:'数据待核实',note:'legacy private note'}]);
+for(const [id,kind] of [['weekly','完整周报'],['custom','手动研究快照']]){
+ await db.prepare('INSERT INTO reports VALUES(?,?,?,?,?)').bind(id,'2026-12-11T10:00:00Z',kind,1,rows).run();
+}
+const home=await request('/');
+assert.equal(home.status,200);
+assert.equal(home.headers.get('set-cookie'),null);
+assert.equal((await request('/login')).status,302);
+assert.match(await (await request('/admin')).text(),/管理口令/);
+const forged={headers:{'oai-authenticated-user-id':'owner'}};
+const state=await (await request('/api/state',forged)).json();
+assert.equal(state.readOnly,true);
+assert.equal(state.stocks[0].code,meta.code);
+for(const field of ['note','watch','review'])assert.ok(!(field in state.stocks[0]));
+for(const field of ['themes','jobs','notices'])assert.ok(!(field in state));
+assert.deepEqual(state.reports.map(r=>r.id),['weekly']);
+assert.equal((await request('/api/history?id=custom')).status,404);
+const weekly=await (await request('/api/history?id=weekly')).json();
+assert.equal(weekly.rows[0].close,10);
+assert.ok(!('note' in weekly.rows[0]));
+for(const path of ['report','research','settings','tick','phone-login','theme','log','ingest','read']){
+ assert.equal((await request('/api/'+path,{method:'POST',headers:{origin},body:'{}'})).status,401);
+}
+assert.equal((await request('/api/config',forged)).status,401);
+assert.equal((await login('0000-0000-0000-0000')).status,401);
+const primary=await login(pass);
+assert.equal(primary.status,303);
+const cookie=primary.headers.get('set-cookie').split(';')[0];
+const owner=await (await request('/api/state',{headers:{cookie}})).json();
+assert.equal(owner.readOnly,false);
+assert.equal(owner.stocks[0].note,'private test note');
+assert.equal(owner.stocks[0].watch,true);
+assert.equal(owner.reports.length,2);
+assert.equal((await request('/logout',{method:'POST',headers:{cookie,origin}})).status,303);
+assert.equal((await (await request('/api/state',{headers:{cookie}})).json()).readOnly,true);
+console.log('PASS public browsing, private record isolation, read-only APIs, owner access and logout');

@@ -1,10 +1,10 @@
 # Cloudflare Pages 正式发布
 
-生产入口为 https://ashare-cycle-observatory.pages.dev/ 。项目名为 ashare-cycle-observatory，生产分支为 main。Pages Functions 处理每个请求，D1 绑定名为 DB。本站使用专属口令，忽略请求方提供的 ChatGPT 身份头。每次登录换取七天有效的 Secure、HttpOnly、SameSite=Strict 会话。D1 仅保存会话摘要。旧的 ChatGPT Site 拥有独立的数据和登录体系。
+生产入口为 https://ashare-cycle-observatory.pages.dev/ 。项目名为 ashare-cycle-observatory，生产分支为 main。Pages Functions 处理每个请求，D1 绑定名为 DB。行情和定期报告允许公开只读访问。管理后台使用专属口令，忽略请求方提供的 ChatGPT 身份头。每次登录换取七天有效的 Secure、HttpOnly、SameSite=Strict 会话。D1 仅保存会话摘要。旧的 ChatGPT Site 拥有独立的数据和登录体系。
 
-## 登录
+## 浏览与管理
 
-在安装本机双击 Open-Observatory.cmd，把已复制的访问口令粘贴到登录框。密码保存在创建部署的 Windows 用户配置下，采用 DPAPI 保护。手机打开相同网址。在已登录的电脑网页左下角点「手机登录码」，用手机相机扫窗口内的网址二维码，再将四组字符输入手机登录框。登录码 10 分钟内有效，只能使用一次。手机打开「栏目菜单」可进入核心股票池、自选、风险和历史报告，或退出登录。不要发送口令至公开聊天或提交到源码仓库。
+手机和电脑直接打开生产网址即可查看概览、股票池、年度日历、风险事件和定期报告。公开入口无需口令或登录码。自选、个人笔记、专题研究、内部任务记录和数据修改仅在管理模式下提供。管理员可以打开 /admin 或在安装本机双击 Open-Observatory.cmd，使用本机 DPAPI 保护的管理口令登录。
 
 ## 采集与恢复
 
@@ -16,7 +16,7 @@
 
 在工程根目录运行 `node pages/build.mjs` 、`node scripts/test.mjs`、`node scripts/test-pages.mjs` 与 `node scripts/test-clock.mjs`。Pages 专用入口构建在 pages/out/_worker.js。迁移使用锁定的 Wrangler 4.171.0 执行 `wrangler d1 migrations apply ashare-cycle-research --remote --config pages/wrangler.json`，运行同版本的 `wrangler deploy --config pages/clock/wrangler.json` 发布报告定时器，然后切换到 pages 目录执行 `wrangler pages deploy --branch main`。不能将包含 D1 数据、凭据、个人笔记的文件上传为静态资源。
 
-验证生产环境可运行 `python pages/collector.py --verify`。它验证匿名拦截、伪造身份头拦截、登录、读取真实报告、登出和旧会话失效。采集器需要 Python 3.12、requests、Node.js 24 和 baostock 0.9.4。采集器使用独立的 Python 环境。在 Windows 用可用的 Python 3.12 执行 `python -m venv "$env:LOCALAPPDATA\AShareSite\pages-private\runtime"`，再用该环境的 python.exe 执行 `-m pip install requests baostock==0.9.4`。Windows 计划任务安装脚本为 install-schedule.ps1。若要迁移至常开 Windows 主机，需在新机配置采集密钥和本机运行环境；DPAPI 文件不可直接跨账户解密。
+验证生产环境可运行 `python pages/collector.py --verify`。它验证免登录浏览、私人数据隔离、管理员登录与退出后的只读权限。采集器需要 Python 3.12、requests、Node.js 24 和 baostock 0.9.4。采集器使用独立的 Python 环境。在 Windows 用可用的 Python 3.12 执行 `python -m venv "$env:LOCALAPPDATA\AShareSite\pages-private\runtime"`，再用该环境的 python.exe 执行 `-m pip install requests baostock==0.9.4`。Windows 计划任务安装脚本为 install-schedule.ps1。若要迁移至常开 Windows 主机，需在新机配置采集密钥和本机运行环境；DPAPI 文件不可直接跨账户解密。
 
 ## 覆盖范围
 

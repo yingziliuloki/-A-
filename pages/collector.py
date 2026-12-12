@@ -142,13 +142,15 @@ def main():
     args=parser.parse_args()
     if args.verify:
         session=requests.Session()
-        assert session.get(ORIGIN+"/api/state",timeout=20,headers={"oai-authenticated-user-id":"forged"}).status_code==401
+        public=session.get(ORIGIN+"/api/state",timeout=20).json()
+        assert public["readOnly"] and all("note" not in s and "watch" not in s and "review" not in s for s in public["stocks"])
+        assert session.get(ORIGIN+"/api/config",timeout=20,headers={"oai-authenticated-user-id":"forged"}).status_code==401
         response=session.post(ORIGIN+"/login",data={"password":unlock("login")},headers={"Origin":ORIGIN},allow_redirects=False,timeout=20)
         assert response.status_code==303 and "__Host-research" in session.cookies
         state=session.get(ORIGIN+"/api/state",timeout=20).json()
         print(json.dumps({"stocks":len(state["stocks"]),"reports":len(state["reports"]),"date":state["date"],"closeDays":sorted(set(x["date"] for x in state["stocks"])),"passed":sum(x["state"]=="全部条件通过" for x in state["stocks"]),"adjusted":sum(x["m"].get("comparable") is not None for x in state["stocks"]),"jobs":[[j["kind"],j["state"]] for j in state["jobs"][:4]]},ensure_ascii=False))
         assert session.post(ORIGIN+"/logout",headers={"Origin":ORIGIN},allow_redirects=False,timeout=20).status_code==303
-        assert session.get(ORIGIN+"/api/state",timeout=20).status_code==401
+        assert session.get(ORIGIN+"/api/state",timeout=20).json()["readOnly"]
         return
     kernel=ctypes.WinDLL("kernel32",use_last_error=True)
     mutex=kernel.CreateMutexW(None,False,"Local\\ASharePagesCollector")
