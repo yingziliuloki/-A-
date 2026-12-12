@@ -8,7 +8,7 @@ for(const d of [Date.parse(date),Date.parse(date)-31*86400000,Date.parse(date)-1
 }
 const stocks=[];
 for(const ex of ['SH','STAR','SZ']){
- for(let page=1;;page++){const result=await catalogPage(ex,page);stocks.push(...result.items);if(!result.next)break;}
+ for(let page=1;;page++){const result=await catalogPage(ex,page,Number(date.slice(0,4))-(Number(process.argv[3])||3)+1);stocks.push(...result.items);if(!result.next)break;}
 }
 console.log('交易所确认的浙江近三年 A 股',stocks.length);
 await writeFile(dir+'/catalog.json',JSON.stringify({date,cal,stocks}));

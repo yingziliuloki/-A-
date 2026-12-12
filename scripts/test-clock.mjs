@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {openDb} from './local-db.mjs';
+import {runClock} from '../pages/clock.mjs';
+import {shanghai} from '../src/market.mjs';
+const db=openDb(), day=shanghai(), time=Date.parse(day+'T17:05:00+08:00');
+const stock={code:'000000',name:'测试',listed:day,kind:'A股',province:'浙江',exchange:'SZ',board:'主板'};
+await db.prepare('INSERT INTO company VALUES(?,?,1)').bind(stock.code,JSON.stringify(stock)).run();
+await db.prepare('INSERT INTO kv VALUES(?,?),(?,?)').bind('cal-'+day.slice(0,7),JSON.stringify({days:{[day]:true}}),'catalog-date',JSON.stringify(day)).run();
+await runClock(db,time);
+assert.equal((await db.prepare("SELECT state FROM jobs WHERE kind='增量日报'").first()).state,'等待收盘数据');
+assert.equal((await db.prepare('SELECT count(*) n FROM reports').first()).n,0);
+await db.prepare('INSERT INTO obs VALUES(?,?,?)').bind(stock.code,JSON.stringify({date:day,close:10,collected:new Date(time).toISOString()}),'{}').run();
+await runClock(db,time);
+await runClock(db,time+300000);
+assert.equal((await db.prepare("SELECT state FROM jobs WHERE kind='增量日报'").first()).state,'完成');
+assert.equal((await db.prepare('SELECT count(*) n FROM reports').first()).n,1);
+console.log('PASS incomplete closes block scheduled reports, fresh closes generate one immutable snapshot, duplicate executions are idempotent');

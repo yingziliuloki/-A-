@@ -1,2 +1,6 @@
 dist/
 site.tar.gz
+pages/out/
+.wrangler/
+*.clixml
+__pycache__/

@@ -1,0 +1,12 @@
+import '../scripts/build.mjs';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+const source=await readFile('dist/server/index.js','utf8'), adapter=await readFile('pages/auth.mjs','utf8');
+const i=source.lastIndexOf('export default {async fetch');
+if(i<0)throw Error('找不到服务入口');
+await mkdir('pages/out',{recursive:true});
+const privateTools='<span>●　私人研究空间</span><button class=link id=phone-login>手机登录码</button><form method=post action=/logout><button class=link>退出登录</button></form>';
+const qr=await readFile('pages/phone-url.png');
+const addressImage='<img width=185 height=185 alt=扫码打开手机登录页 src=data:image/png;base64,'+qr.toString('base64')+'>';
+const application=source.slice(0,i).replace('<!--PHONE_ADDRESS-->',addressImage).replace('●　私人研究空间</div></aside>',privateTools+'</div></aside>');
+await writeFile('pages/out/_worker.js',application+adapter);
+await writeFile('pages/out/_routes.json',JSON.stringify({version:1,include:['/*'],exclude:[]}));

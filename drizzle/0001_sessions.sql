@@ -1,0 +1,1 @@
+CREATE TABLE sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);

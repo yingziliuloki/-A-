@@ -61,6 +61,13 @@ export async function observation(s, date=shanghai()) {
   const nowCN=new Date(Date.now()+28800000);
   const confirmedToday=nowCN.getUTCHours()>=15 && tradeTime.slice(0,8)===date.replaceAll('-','') && Number(tradeTime.slice(8,12))>=1500;
   let history=(b?.data?.[symbol]?.day||[]).filter(x=>x[0]<date||(x[0]===date&&confirmedToday)).map(x=>x.slice(0,6)).filter(x=>x.length===6&&x.slice(1).every(n=>Number.isFinite(Number(n)))&&Number(x[2])>0);
+  if(history.length && history[0][0]>s.listed){
+    try{
+      const left=url('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get',{param:[symbol,'day',s.listed,history[0][0],640,''].join(',')});
+      const earlier=(await from(left))?.data?.[symbol]?.day||[];
+      if(earlier.at(-1)?.[0]===history[0][0] && Number(earlier.at(-1)[2])===Number(history[0][2]))history=[...earlier.slice(0,-1).map(x=>x.slice(0,6)),...history];
+    }catch{warnings.push('较早历史日线待核实')}
+  }
   const raw=value(chain,'除权参考价'), unlocks=value(unlock,'限售解禁');
   const lines=(raw?.data?.klines||[]).map(x=>x.split(',')).filter(x=>x[0]<date||(x[0]===date&&confirmedToday));
   let factors=null;
@@ -76,12 +83,27 @@ export async function observation(s, date=shanghai()) {
     }
     if(Number.isFinite(factor)){factors=computed;history=lines.map(x=>x.slice(0,6));sources.adjustment=eastBars}
   }
-  if(!factors)warnings.push('除权参考价链待核实');
+  if(!factors && history.length){
+    const factorUrl='https://finance.sina.com.cn/realstock/company/'+symbol+'/hfq.js';
+    try{
+      const response=await fetch(factorUrl,{signal:AbortSignal.timeout(10000)});
+      if(!response.ok)throw Error('后复权表不可用');
+      const body=await response.text(), start='var '+symbol+'hfq=';
+      if(!body.startsWith(start))throw Error('证券不匹配');
+      const payload=JSON.parse(body.slice(start.length).split('/*')[0].trim().replace(/;$/,''));
+      const schedule=payload.data.filter(x=>x.d<=history.at(-1)[0]).sort((a,b)=>a.d.localeCompare(b.d));
+      if(payload.total!==payload.data.length||!schedule.some(x=>x.d===s.listed)||schedule.some(x=>!Number.isFinite(Number(x.f))||Number(x.f)<=0||x.c!=null))throw Error('因子不完整');
+      const expanded={};
+      for(const d of [s.listed,...history.map(x=>x[0])])expanded[d]=Number(schedule.filter(x=>x.d<=d).at(-1).f);
+      factors=expanded;sources.adjustment=factorUrl;
+    }catch{warnings.push('除权参考价链待核实')}
+  }
   if(unlocks)sources.unlock=unlocks.link;
   const latest=history.at(-1), report=fin?.rows[0];
   const cashflow=cf?.rows.find(x=>x.REPORT_DATE===report?.REPORT_DATE);
   if(!latest) warnings.push('已收盘日线');
   const quote=b?.data?.[symbol]?.qt?.[symbol]||[];
+  s.spot=Number(quote[3])||null;
   return {...s,collected:new Date().toISOString(),sources,warnings,history,factors,unlocks:unlocks?.rows||[],cap:Number(quote[45])||null,pe:Number(quote[39])||null,quoteTime:tradeTime,issue:i?.rows[0]?.ISSUE_PRICE??null,close:latest?Number(latest[2]):null,date:latest?.[0]??null,report:day(report?.REPORT_DATE),disclosed:day(report?.NOTICE_DATE),earnings:report?.PARENTNETPROFIT??null,adjustedEarnings:report?.KCFJCXSYJLR??null,growth:report?.PARENTNETPROFITTZ??null,debt:report?.ZCFZL??null,cash:cashflow?.NETCASH_OPERATE??null,financialHistory:fin?.rows||[]};
 }
 let organizations;

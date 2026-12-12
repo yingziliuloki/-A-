@@ -38,12 +38,27 @@ async function getState(db){
    return {...s,...result,watch:!!row.watch,note:row.note||'',review:ev};
  });
  const latest=stocks.map(s=>s.collected).filter(Boolean).sort().at(-1);
- return {date,trade:days[date]??null,expectedClose,latest,metaDay,stocks,settings,period:periodState(settings,date),reports:await all(db,'SELECT id,at,kind,version FROM reports ORDER BY at DESC LIMIT 100'),jobs:await all(db,'SELECT id,at,kind,state,cursor,message FROM jobs ORDER BY at DESC LIMIT 32'),notices:await all(db,'SELECT * FROM notice ORDER BY at DESC LIMIT 100')};
+ const prior=await first(db,"SELECT rows FROM reports WHERE substr(id,1,10)<? ORDER BY at DESC LIMIT 1",date);
+ const yesterday=prior?parse(prior.rows).filter(x=>x.state==='全部条件通过'):null;
+ const passed=stocks.filter(x=>x.state==='全部条件通过'),changes=yesterday?{
+   added:passed.filter(x=>!yesterday.some(y=>y.code===x.code)).length,
+   removed:yesterday.filter(y=>!passed.some(x=>x.code===y.code)).length}:null;
+ const themes=await all(db,'SELECT theme.* FROM theme JOIN company USING(code) WHERE active=1');
+ return {date,changes,trade:days[date]??null,expectedClose,latest,metaDay,stocks,settings,themes:themes.filter(t=>stocks.some(s=>s.code===t.code&&allowed(s,settings))),period:periodState(settings,date),reports:await all(db,'SELECT id,at,kind,version FROM reports ORDER BY at DESC LIMIT 100'),jobs:await all(db,'SELECT id,at,kind,state,cursor,message FROM jobs ORDER BY at DESC LIMIT 32'),notices:await all(db,'SELECT * FROM notice ORDER BY at DESC LIMIT 100')};
 }
-async function report(db,kind,id){
+export async function report(db,kind,id){
  const s=await getState(db),at=stamp(), key=id||s.date+'/'+kind+'/v'+s.settings.version;
  const result=s.stocks.map(x=>({code:x.code,name:x.name,state:x.state,checks:x.checks,metrics:x.m,date:x.date,close:x.close,issue:x.issue,collected:x.collected,sources:x.sources}));
+ const prior=await first(db,'SELECT rows FROM reports WHERE id<>? ORDER BY at DESC LIMIT 1',key);
  await stmt(db,'INSERT OR IGNORE INTO reports(id,at,kind,version,rows) VALUES(?,?,?,?,?)',key,at,kind,s.settings.version,JSON.stringify(result)).run();
+ if(prior){
+  const previous=new Map(parse(prior.rows).map(x=>[x.code,x]));
+  for(const x of result){
+   const old=previous.get(x.code);
+   if(!old||old.state===x.state||x.state==='不符合交易权限')continue;
+   await stmt(db,'INSERT OR IGNORE INTO notice(id,at,title) VALUES(?,?,?)',key+'/'+x.code,at,x.name+' · '+old.state+' → '+x.state).run();
+  }
+ }
  const p=s.period;const notifications=[];
  if([30,14,7,3,1].includes(p.until))notifications.push(p.next.name+'将在 '+p.until+' 天后开始，请复核持仓周期内的减持与解禁。');
  if([14,7,3,1].includes(p.left))notifications.push(p.current.name+'距结束还有 '+p.left+' 天，请复核本周期变化。');
@@ -90,15 +105,15 @@ async function tick(db,kind){
  }
 }
 async function digest(text){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('')}
-async function dispatch(request,env) {
+async function dispatch(request,env,access) {
  const url=new URL(request.url),path=url.pathname,db=env.DB;
- const user=request.headers.get('oai-authenticated-user-id');
+ const user=access?access.user:request.headers.get('oai-authenticated-user-id');
  const proof=request.headers.get('x-research-writer');
- const machine=!!proof&&await digest(proof)===writerHash;
+ const machine=access?access.machine:!!proof&&await digest(proof)===writerHash;
  if(!user&&!machine)return new Response('请使用网站所有者的 ChatGPT 账号登录。',{status:401});
  if(request.method==='POST'&&!machine&&(request.headers.get('origin')!==url.origin||!request.headers.get('content-type')?.includes('application/json')))return json({error:'来源校验失败'},403);
  if(request.method==='GET'){
-   if(path==='/')return new Response(PAGE,{headers:{'content-type':'text/html;charset=utf-8','cache-control':'private, no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
+   if(path==='/')return new Response(PAGE,{headers:{'content-type':'text/html;charset=utf-8','cache-control':'private, no-store','referrer-policy':'same-origin','x-content-type-options':'nosniff'}});
    if(path==='/api/state')return json(await getState(db));
    if(path==='/api/stock'){const r=await first(db,'SELECT detail FROM obs JOIN company USING(code) WHERE code=? AND active=1',url.searchParams.get('code'));return json(r?parse(r.detail):{},r?200:404)}
    if(path==='/api/history'){const r=await first(db,'SELECT * FROM reports WHERE id=?',url.searchParams.get('id'));return json(r?{...r,rows:parse(r.rows)}:{},r?200:404)}
@@ -124,6 +139,15 @@ async function dispatch(request,env) {
    await stmt(db,'INSERT INTO research(code,note,watch,review) VALUES(?,?,?,?) ON CONFLICT(code) DO UPDATE SET note=excluded.note,watch=excluded.watch,review=excluded.review',body.code,String(body.note||'').slice(0,12000),body.watch?1:0,JSON.stringify(review)).run();return json({ok:true})
  }
  if(path==='/api/read'&&user){await stmt(db,'UPDATE notice SET seen=1 WHERE id=?',body.id).run();return json({ok:true})}
+ if(path==='/api/theme'&&user){
+   const meta=await first(db,'SELECT meta FROM company WHERE active=1 AND code=?',body.code);
+   if(!meta||!allowed(parse(meta.meta),await config(db)))return json({error:'股票权限或上市状态不符'},400);
+   if(!['民生涨价','突破性科技'].includes(body.topic))return json({error:'请选择专题'},400);
+   if(body.remove){await stmt(db,'DELETE FROM theme WHERE code=? AND topic=?',body.code,body.topic).run();return json({ok:true})}
+   if(!/^https:\/\//.test(body.source)||!Array.isArray(body.evidence)||body.evidence.length!==6||body.evidence.some(x=>typeof x!=='string'||!x.trim()||x.length>1800))return json({error:'请补全六项已核实依据及公告或权威来源'},400);
+   await stmt(db,'INSERT INTO theme VALUES(?,?,?,?,?) ON CONFLICT(code,topic) DO UPDATE SET evidence=excluded.evidence,source=excluded.source,reviewed=excluded.reviewed',body.code,body.topic,JSON.stringify(body.evidence),body.source,stamp()).run();
+   return json({ok:true})
+ }
  return json({},404);
 }
 export default {async fetch(request,env){try{return await dispatch(request,env)}catch(e){return json({error:String(e.message).slice(0,240)},503)}}};

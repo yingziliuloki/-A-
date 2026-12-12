@@ -1,0 +1,6 @@
+{
+ "name": "ashare-cycle-observatory",
+ "compatibility_date": "2026-10-01",
+ "pages_build_output_dir": "./out",
+ "d1_databases": [{"binding":"DB","database_name":"ashare-cycle-research","database_id":"4b7f177a-3a61-4953-a55d-10a77100e466","migrations_dir":"../drizzle"}]
+}
