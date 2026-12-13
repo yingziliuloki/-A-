@@ -10,20 +10,22 @@ const get=async(db,k)=>JSON.parse((await first(db,'SELECT value FROM kv WHERE k=
 const stamp=()=>new Date().toISOString();
 const parse=v=>v?JSON.parse(v):null;
 async function config(db){const r=await first(db,'SELECT * FROM rules ORDER BY version DESC LIMIT 1');return r?{version:r.version,...parse(r.value)}:{version:0,...defaults}}
-async function catalog(db,c) {
+export async function catalog(db,c) {
  if(!c.stocks.length)throw Error('证券目录为空');
  const st=c.stocks.filter(s=>/^\d{6}$/.test(s.code)&&['SH','SZ'].includes(s.exchange)&&s.kind==='A股'&&s.province==='浙江'&&['主板','创业板','科创板'].includes(s.board)&&!(/ST|退市|^退|退$/i.test(s.name)));
  const statements=[stmt(db,'UPDATE company SET active=0'),...st.map(s=>stmt(db,'INSERT INTO company(code,meta,active) VALUES (?,?,1) ON CONFLICT(code) DO UPDATE SET meta=excluded.meta,active=1',s.code,JSON.stringify(s))),put(db,'catalog-date',c.date)];
  for(const [m,cal] of Object.entries(c.cal||{}))statements.push(put(db,'cal-'+m,cal));
  await db.batch(statements);
 }
-async function saveStock(db,s){
+export async function saveStock(db,s){
  const {history,financialHistory,factors,news,unlocks,...brief}=s;
  if(!await first(db,'SELECT code FROM company WHERE code=? AND active=1',s.code))throw Error('股票不在已核验目录');
  brief.metrics=adjustedMetrics(s,factors);
  brief.events=(news||[]).filter(n=>/减持|解禁|限售股|业绩预亏|监管处罚|立案|风险警示/.test(n.title));
  brief.nextUnlock=unlocks?.map(u=>u.FREE_DATE.slice(0,10)).sort()[0]||null;
- await stmt(db,'INSERT INTO obs(code,brief,detail) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET brief=excluded.brief,detail=excluded.detail',s.code,JSON.stringify(brief),JSON.stringify({history,financialHistory,factors,news,unlocks})).run();
+ await stmt(db,`INSERT INTO obs(code,brief,detail) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET brief=excluded.brief,detail=excluded.detail
+   WHERE COALESCE(json_extract(excluded.brief,'$.date'),'') >= COALESCE(json_extract(obs.brief,'$.date'),'')
+   AND COALESCE(julianday(json_extract(excluded.brief,'$.collected')),0) >= COALESCE(julianday(json_extract(obs.brief,'$.collected')),0)`,s.code,JSON.stringify(brief),JSON.stringify({history,financialHistory,factors,news,unlocks})).run();
 }
 const publicReportKinds=['隔夜公告','盘前摘要','午盘行情','收盘行情','增量日报','完整周报','月度报告','公告财报','上线核验'];
 const publicReportClause='kind IN ('+publicReportKinds.map(()=>'?').join(',')+')';
@@ -35,20 +37,23 @@ async function getState(db,readOnly=false){
  const settings=await config(db), metaDay=await get(db,'catalog-date');
  const privateColumns=readOnly?'':'r.note,r.watch,';
  const input=await all(db,'SELECT c.code,c.meta,o.brief,'+privateColumns+'r.review FROM company c LEFT JOIN obs o USING(code) LEFT JOIN research r USING(code) WHERE c.active=1 ORDER BY c.code');
+ let cloudQuotes=0;
  const stocks=input.map(row=>{
    const s={...parse(row.brief),...parse(row.meta)},ev=parse(row.review)||{};
+   if(s.collector==='cloudflare'&&s.date===expectedClose)cloudQuotes++;
    const result=evaluate(s,settings,date,expectedClose,ev);
    if((!Object.hasOwn(days,date)||metaDay!==date)&&result.state==='全部条件通过')result.state='数据待核实';
    if(readOnly)return {...Object.fromEntries(marketFields.map(k=>[k,s[k]])),...result};
    return {...s,...result,watch:!!row.watch,note:row.note||'',review:ev};
  });
- const latest=stocks.map(s=>s.collected).filter(Boolean).sort().at(-1);
+ const latest=stocks.map(s=>s.collected).filter(Boolean).sort((a,b)=>Date.parse(a)-Date.parse(b)).at(-1);
  const prior=await first(db,"SELECT rows FROM reports WHERE substr(id,1,10)<? ORDER BY at DESC LIMIT 1",date);
  const yesterday=prior?parse(prior.rows).filter(x=>x.state==='全部条件通过'):null;
  const passed=stocks.filter(x=>x.state==='全部条件通过'),changes=yesterday?{
    added:passed.filter(x=>!yesterday.some(y=>y.code===x.code)).length,
    removed:yesterday.filter(y=>!passed.some(x=>x.code===y.code)).length}:null;
- const summary={readOnly,date,changes,trade:days[date]??null,expectedClose,latest,metaDay,stocks,period:periodState(settings,date)};
+ const cloudHeartbeat=await get(db,'collector-heartbeat');
+ const summary={readOnly,date,changes,trade:days[date]??null,expectedClose,latest,metaDay,stocks,period:periodState(settings,date),cloudHeartbeat,cloudQuotes};
  const reportList='SELECT id,at,kind,version FROM reports';
  const newest=' ORDER BY at DESC LIMIT 100';
  if(readOnly)return {...summary,settings:{periods:settings.periods,version:settings.version},reports:await all(db,reportList+' WHERE '+publicReportClause+newest,...publicReportKinds)};

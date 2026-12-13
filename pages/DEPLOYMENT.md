@@ -8,15 +8,17 @@
 
 ## 采集与恢复
 
-已注册 Windows 计划任务 AShare-Pages-Collector。当前用户登录后，任务按分钟检查北京时间日程。本机采集日程包含交易日的 08:30、09:00、11:40、15:30 以及每天 20:00。Cloudflare Worker ashare-cycle-report-clock 每五分钟检查一次数据库，按北京时间交易日 17:00、周五 18:00、月末最后一个交易日 18:30 生成日报、周报和月报，并处理年度周期提醒。收盘数据未齐时报告等待补齐。可在 D1 的 kv 表以 clock-heartbeat 核对云端最近执行时间。浏览器可以关闭。本机断网或关机时，Pages 继续提供最后成功保存的快照；更新依赖本机上线。盘中时点错过后不会补造当时的行情。日期、规则版本和任务状态可在网页核对。系统设置的手动刷新进入同一队列。
+行情由 Cloudflare Worker `ashare-market-collector` 获取。它每五分钟检查北京时间日程，按交易所交易日安排 08:30 隔夜公告、09:00 盘前摘要、11:40 午盘行情及 15:30 收盘行情，每天 20:00 更新公告和财报。Windows 计划任务 AShare-Pages-Collector 已停用。网站和采集均可在本机关机时运行。
 
-工作状态、逐股断点与上游错误保存在 %LOCALAPPDATA%/AShareSite/pages-private/。失败任务五分钟后重试，调度器以 Windows 命名互斥体避免重复执行。原始工作缓存保留两天，历史研究报告保存在 D1。集齐当前交易日收盘前，收盘任务保持待重试。腾讯和东方财富异常时，使用 BaoStock 不复权日线、累计因子及新浪财经复权资料。部分公告查询存在条数限制，用户需核对公司原文。标题命中只作为风险线索。
+Cloudflare Queues 的 `ashare-market-collection` 队列按股分发任务。D1 的 `cloud_catalog` 记录沪深名录分页，`cloud_item` 保存逐股断点、重试时间和错误。在来源异常时保留已核验数据，盘中任务错过窗口后标明状态。生产行情优先查询腾讯和东方财富，使用新浪日线补缺；公告使用巨潮和东方财富。首页「数据健康」显示最近云端调度、最近采集、应有收盘日及云端行情覆盖数。管理后台的手动刷新进入同一云端队列。
+
+报告 Worker `ashare-cycle-report-clock` 独立运行，按北京时间交易日 17:00、周五 18:00、月末最后一个交易日 18:30 检查数据并生成相应快照。收盘数据未齐时继续等待。Cloudflare D1 的 kv 表分别用 `collector-heartbeat` 和 `clock-heartbeat` 记录采集与报告调度时间。
 
 ## 再部署
 
-在工程根目录运行 `node pages/build.mjs` 、`node scripts/test.mjs`、`node scripts/test-pages.mjs` 与 `node scripts/test-clock.mjs`。Pages 专用入口构建在 pages/out/_worker.js。迁移使用锁定的 Wrangler 4.171.0 执行 `wrangler d1 migrations apply ashare-cycle-research --remote --config pages/wrangler.json`，运行同版本的 `wrangler deploy --config pages/clock/wrangler.json` 发布报告定时器，然后切换到 pages 目录执行 `wrangler pages deploy --branch main`。不能将包含 D1 数据、凭据、个人笔记的文件上传为静态资源。
+在工程根目录运行 `node pages/build.mjs` 、`node scripts/test.mjs`、`node scripts/test-pages.mjs` 、`node scripts/test-clock.mjs` 与 `node scripts/test-cloud-market.mjs`。Pages 专用入口构建在 pages/out/_worker.js。迁移使用锁定的 Wrangler 4.171.0 执行 `wrangler d1 migrations apply ashare-cycle-research --remote --config pages/wrangler.json`，在新环境先运行 `wrangler queues create ashare-market-collection` 创建队列。用 `wrangler deploy --config pages/market/wrangler.json` 发布采集端，再运行 `wrangler deploy --config pages/clock/wrangler.json` 发布报告定时器，然后切换到 pages 目录执行 `wrangler pages deploy --branch main`。不能将包含 D1 数据、凭据、个人笔记的文件上传为静态资源。
 
-验证生产环境可运行 `python pages/collector.py --verify`。它验证免登录浏览、私人数据隔离、管理员登录与退出后的只读权限。采集器需要 Python 3.12、requests、Node.js 24 和 baostock 0.9.4。采集器使用独立的 Python 环境。在 Windows 用可用的 Python 3.12 执行 `python -m venv "$env:LOCALAPPDATA\AShareSite\pages-private\runtime"`，再用该环境的 python.exe 执行 `-m pip install requests baostock==0.9.4`。Windows 计划任务安装脚本为 install-schedule.ps1。若要迁移至常开 Windows 主机，需在新机配置采集密钥和本机运行环境；DPAPI 文件不可直接跨账户解密。
+验证生产环境可运行 `python pages/collector.py --verify`。它验证免登录浏览、私人数据隔离、管理员登录与退出后的只读权限。此验证脚本需在保存管理凭据的本机 Python 环境中运行。生产采集程序由 Cloudflare Workers 执行。
 
 ## 覆盖范围
 
