@@ -28,3 +28,9 @@
  .settings{grid-template-columns:minmax(0,1fr)}
  header{flex-wrap:wrap;gap:4px 8px}
 }
+
+.unlock-cards{display:none}
+.unlock-item{padding:14px 0;border-bottom:1px solid #dce7e7}
+.unlock-item .link{min-height:44px;font-weight:700}
+.unlock-item strong{color:#126b60;font-size:14px}
+@media(max-width:670px){.unlock-table{display:none}.unlock-cards{display:block}.unlock-item small{display:block}}

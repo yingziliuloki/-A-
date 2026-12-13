@@ -1,6 +1,7 @@
 import {calendar,catalogPage,shanghai} from '../../src/market.mjs';
 import {catalog,report,saveStock} from '../../src/server.mjs';
 import {collectStock} from './observation.mjs';
+import {syncUnlocks,unlockSlot} from '../../src/unlocks.mjs';
 
 const statement=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const rows=async(db,sql,...args)=>(await statement(db,sql,...args).all()).results;
@@ -63,6 +64,8 @@ async function stockMessage(env,{run,code,day,expected,kind}) {
 async function dispatch(env,time) {
   const db=env.DB,day=shanghai(time),local=new Date(time+28800000),min=local.getUTCHours()*60+local.getUTCMinutes();
   if(day!==shanghai())return;
+  const target=[unlockSlot(time),(await value(db,'unlocks-request'))||''].sort().at(-1);
+  if((await value(db,'unlocks-synced'))!==target)await env.WORK.sendBatch([{body:{type:'unlocks',target}}]);
   const days=await marketDays(db,day);
   if(!Object.hasOwn(days,day))throw Error('当日交易日历待核实');
   const expected=Object.keys(days).filter(d=>days[d]&&(d<day||d===day&&min>=930)).sort().at(-1);
@@ -108,7 +111,8 @@ export default {
     for(const msg of batch.messages){
       const body=msg.body;
       try{
-        if(body.type==='stock')await stockMessage(env,body);
+        if(body.type==='unlocks')await syncUnlocks(env.DB,body.target);
+        else if(body.type==='stock')await stockMessage(env,body);
         else if(body.type==='catalog'&&exchanges.includes(body.exchange))await catalogBatch(env,body.scope,body.exchange);
         else if(body.type==='dispatch')await dispatch(env,Date.now());
         msg.ack();

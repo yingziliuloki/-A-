@@ -29,8 +29,8 @@ await store("INSERT INTO jobs(id,kind,at,state,message) VALUES(?,'手动刷新',
 const sent=[];
 const env={DB:db,WORK:{sendBatch:async batch=>sent.push(...batch)}};
 await worker.scheduled({scheduledTime:parked},env);
-assert.equal(sent.length,1);
-assert.equal(sent[0].body.expected,prev);
+assert.deepEqual(sent.map(x=>x.body.type),['unlocks','stock']);
+assert.equal(sent[1].body.expected,prev);
 await store('UPDATE cloud_item SET done=1 WHERE run=?',key);
 await worker.scheduled({scheduledTime:parked},env);
 await worker.scheduled({scheduledTime:parked},env);

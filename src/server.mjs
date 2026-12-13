@@ -1,6 +1,7 @@
 import {catalogPage,calendar,observation,announcements,shanghai} from './market.mjs';
 import {defaults,validSettings,evaluate,adjustedMetrics,allowed,periodState} from './rules.mjs';
 import {writerHash} from './verifier.mjs';
+import {unlockView} from './unlocks.mjs';
 const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 const stmt=(db,q,...a)=>db.prepare(q).bind(...a);
 const all=async(db,q,...a)=>(await stmt(db,q,...a).all()).results;
@@ -131,6 +132,10 @@ async function dispatch(request,env,access) {
  if(request.method==='GET'){
    if(path==='/')return new Response(PAGE,{headers:{'content-type':'text/html;charset=utf-8','cache-control':'private, no-store','referrer-policy':'same-origin','x-content-type-options':'nosniff'}});
    if(path==='/api/state')return json(await getState(db,readOnly));
+   if(path==='/api/unlocks'){
+     const view=await unlockView(db,await config(db),url.searchParams);
+     return view?json(view):json({error:'请选择 7、30、60 或 90 天'},400);
+   }
    if(path==='/api/stock'){const r=await first(db,'SELECT detail FROM obs JOIN company USING(code) WHERE code=? AND active=1',url.searchParams.get('code'));return json(r?parse(r.detail):{},r?200:404)}
    if(path==='/api/history'){
      const sql='SELECT id,at,kind,version,rows FROM reports WHERE id=?', id=url.searchParams.get('id');

@@ -22,7 +22,7 @@ async function pagesHandler(request,env) {
   return new Response(PAGE.replace('●　私人研究空间</div></aside>',account+'</div></aside>'),{headers:{...secureHeaders,'content-type':'text/html;charset=utf-8'}});
  }
  if(!session&&!machine){
-  if(method==='GET'&&['/api/state','/api/stock','/api/history'].includes(url.pathname))return dispatch(request,env,{viewer:true,user:null,machine:false});
+  if(method==='GET'&&['/api/state','/api/stock','/api/history','/api/unlocks'].includes(url.pathname))return dispatch(request,env,{viewer:true,user:null,machine:false});
   return json({error:'此操作需要管理权限'},401);
  }
  if(machine&&url.pathname==='/api/source-status'){
@@ -41,7 +41,7 @@ async function pagesHandler(request,env) {
  if(session&&url.pathname==='/api/tick'&&method==='POST'){
   if(request.headers.get('origin')!==url.origin)return json({},403);
   const pending=await first(env.DB,"SELECT id FROM jobs WHERE kind='手动刷新' AND state IN ('排队中','运行中','待重试') AND substr(id,1,10)=? LIMIT 1",shanghai());
-  if(!pending)await stmt(env.DB,"INSERT INTO jobs(id,kind,at,state,message) VALUES(?,'手动刷新',?,'排队中','等待采集端执行')",shanghai()+'/'+crypto.randomUUID(),stamp()).run();
+  if(!pending)await env.DB.batch([stmt(env.DB,"INSERT INTO jobs(id,kind,at,state,message) VALUES(?,'手动刷新',?,'排队中','等待采集端执行')",shanghai()+'/'+crypto.randomUUID(),stamp()),put(env.DB,'unlocks-request',stamp())]);
   return json({more:false,state:'排队中'});
  }
  if(machine&&url.pathname==='/api/log'&&method==='POST'){

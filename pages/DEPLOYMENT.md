@@ -14,6 +14,8 @@ Cloudflare Queues 的 `ashare-market-collection` 队列按股分发任务。D1 �
 
 报告 Worker `ashare-cycle-report-clock` 独立运行，按北京时间交易日 17:00、周五 18:00、月末最后一个交易日 18:30 检查数据并生成相应快照。收盘数据未齐时继续等待。Cloudflare D1 的 kv 表分别用 `collector-heartbeat` 和 `clock-heartbeat` 记录采集与报告调度时间。
 
+「即将解禁」按沪深 A 股的市场、证券类型、上市状态和板块元数据筛选。日历覆盖当日至未来 90 个自然日，默认展示 30 天内符合当前交易权限的记录。采集端在每日零点以及北京时间 08:30、09:00、11:40、15:30、20:00 的检查中同步东方财富解禁数据，后台手动刷新也会请求更新。D1 在完整读取全部分页后替换快照。
+
 ## 再部署
 
 在工程根目录运行 `node pages/build.mjs` 、`node scripts/test.mjs`、`node scripts/test-pages.mjs` 、`node scripts/test-clock.mjs` 与 `node scripts/test-cloud-market.mjs`。Pages 专用入口构建在 pages/out/_worker.js。迁移使用锁定的 Wrangler 4.171.0 执行 `wrangler d1 migrations apply ashare-cycle-research --remote --config pages/wrangler.json`，在新环境先运行 `wrangler queues create ashare-market-collection` 创建队列。用 `wrangler deploy --config pages/market/wrangler.json` 发布采集端，再运行 `wrangler deploy --config pages/clock/wrangler.json` 发布报告定时器，然后切换到 pages 目录执行 `wrangler pages deploy --branch main`。不能将包含 D1 数据、凭据、个人笔记的文件上传为静态资源。
