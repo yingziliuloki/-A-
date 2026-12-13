@@ -2,6 +2,7 @@ import {calendar,catalogPage,shanghai} from '../../src/market.mjs';
 import {catalog,report,saveStock} from '../../src/server.mjs';
 import {collectStock} from './observation.mjs';
 import {syncUnlocks,unlockSlot} from '../../src/unlocks.mjs';
+import {enqueueUnlockMetrics,saveUnlockMetrics} from './unlock-metrics.mjs';
 
 const statement=(db,sql,...args)=>db.prepare(sql).bind(...args);
 const rows=async(db,sql,...args)=>(await statement(db,sql,...args).all()).results;
@@ -70,6 +71,7 @@ async function dispatch(env,time) {
   if(!Object.hasOwn(days,day))throw Error('当日交易日历待核实');
   const expected=Object.keys(days).filter(d=>days[d]&&(d<day||d===day&&min>=930)).sort().at(-1);
   if(!expected)throw Error('最近交易日尚未确认');
+  await enqueueUnlockMetrics(db,env.WORK,expected);
   const conf=await db.prepare('SELECT value FROM rules ORDER BY version DESC LIMIT 1').first();
   const scope=day+'/'+(conf?JSON.parse(conf.value).years:3);
   const catalogReady=await value(db,'cloud-catalog')===scope;
@@ -112,6 +114,7 @@ export default {
       const body=msg.body;
       try{
         if(body.type==='unlocks')await syncUnlocks(env.DB,body.target);
+        else if(body.type==='unlock-metrics')await saveUnlockMetrics(env.DB,body);
         else if(body.type==='stock')await stockMessage(env,body);
         else if(body.type==='catalog'&&exchanges.includes(body.exchange))await catalogBatch(env,body.scope,body.exchange);
         else if(body.type==='dispatch')await dispatch(env,Date.now());

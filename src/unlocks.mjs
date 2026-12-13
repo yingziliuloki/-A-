@@ -59,9 +59,17 @@ export async function unlockView(db,settings,params){
   if(![7,30,60,90].includes(days))return null;
   const snapshot=await unlockKv(db,'unlocks-pool'),day=shanghai(),end=shanghai(Date.parse(day)+days*unlockDayMs);
   if(!snapshot)return {day,end,days,events:[],collected:null};
+  const [{results:metrics},{results:calendars}]=await Promise.all([
+    db.prepare("SELECT m.code,m.payload FROM unlock_metric m WHERE m.code IN (SELECT json_extract(value,'$.code') FROM json_each(?,'$.events'))").bind(JSON.stringify(snapshot)).all(),
+    db.prepare("SELECT value FROM kv WHERE k LIKE 'cal-%' ORDER BY k DESC LIMIT 3").all()
+  ]);
+  const byCode=new Map(metrics.map(m=>[m.code,JSON.parse(m.payload)]));
+  const tradingDays=Object.assign({},...calendars.map(c=>JSON.parse(c.value).days));
+  const afterClose=Date.now()>=Date.parse(day+'T15:30:00+08:00');
+  const expectedClose=Object.keys(tradingDays).filter(d=>tradingDays[d]&&(d<day||d===day&&afterClose)).sort().at(-1)||null;
   const events=snapshot.events.filter(x=>{
     const permitted=(x.board!=='科创板'||settings.star)&&(x.board!=='创业板'||settings.gem);
     return Boolean(permitted)!==outside&&x.date>=day&&x.date<=end;
-  });
-  return {day,end,days,collected:snapshot.collected,through:snapshot.through,asOf:snapshot.day,events};
+  }).map(x=>({...x,metric:byCode.get(x.code)||null}));
+  return {day,end,days,collected:snapshot.collected,through:snapshot.through,asOf:snapshot.day,expectedClose,events};
 }

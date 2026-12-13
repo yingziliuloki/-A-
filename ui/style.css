@@ -33,4 +33,9 @@
 .unlock-item{padding:14px 0;border-bottom:1px solid #dce7e7}
 .unlock-item .link{min-height:44px;font-weight:700}
 .unlock-item strong{color:#126b60;font-size:14px}
+.unlock-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0;font-variant-numeric:tabular-nums}
+.unlock-metrics dt{font-size:12px;color:#607680}
+.unlock-metrics dd{margin:3px 0 0;font-weight:650;overflow-wrap:anywhere}
+.unlock-break{margin:8px 0;color:#284c52;font-weight:650}
+@media(max-width:670px){.unlock-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:670px){.unlock-table{display:none}.unlock-cards{display:block}.unlock-item small{display:block}}

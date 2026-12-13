@@ -16,9 +16,13 @@ Cloudflare Queues 的 `ashare-market-collection` 队列按股分发任务。D1 �
 
 「即将解禁」按沪深 A 股的市场、证券类型、上市状态和板块元数据筛选。日历覆盖当日至未来 90 个自然日，默认展示 30 天内符合当前交易权限的记录。采集端在每日零点以及北京时间 08:30、09:00、11:40、15:30、20:00 的检查中同步东方财富解禁数据，后台手动刷新也会请求更新。D1 在完整读取全部分页后替换快照。
 
+解禁池全范围的价格、PE（TTM）、PB（MRQ）、PS（TTM）和总市值从东方财富估值数据采集，行情采用最近完整交易日的收盘价，每个交易日 15:30 后检查并更新。IPO 发行价与新浪后复权因子折算为可比发行价，要求上市日因子及截至行情日的因子有效；缺少因子或带有无法解释的现金调整字段时不判断破发。破发幅度为 `(1 - 收盘价 / 可比发行价) × 100%`，PE 负值显示亏损。原始发行价的未复权对比仅在详情中单独注明。
+
+`unlock_metric` 保存每只股票的行情日期、估值、采集时刻、检查日期及下次重试时间。队列每条消息处理三只股票；相同应有收盘日的完整记录复用，失败或过期行情半小时后重试，复权或估值缺项六小时后补查。来源故障保留原有日期，不把旧行情标成当日数据。移动端提供指标卡片，桌面端提供表格。
+
 ## 再部署
 
-在工程根目录运行 `node pages/build.mjs` 、`node scripts/test.mjs`、`node scripts/test-pages.mjs` 、`node scripts/test-clock.mjs` 与 `node scripts/test-cloud-market.mjs`。Pages 专用入口构建在 pages/out/_worker.js。迁移使用锁定的 Wrangler 4.171.0 执行 `wrangler d1 migrations apply ashare-cycle-research --remote --config pages/wrangler.json`，在新环境先运行 `wrangler queues create ashare-market-collection` 创建队列。用 `wrangler deploy --config pages/market/wrangler.json` 发布采集端，再运行 `wrangler deploy --config pages/clock/wrangler.json` 发布报告定时器，然后切换到 pages 目录执行 `wrangler pages deploy --branch main`。不能将包含 D1 数据、凭据、个人笔记的文件上传为静态资源。
+在工程根目录运行 `node pages/build.mjs` 、`node scripts/test.mjs`、`node scripts/test-pages.mjs` 、`node scripts/test-clock.mjs`、`node scripts/test-cloud-market.mjs`、`node scripts/test-unlocks.mjs` 与 `node scripts/test-unlock-metrics.mjs`。Pages 专用入口构建在 pages/out/_worker.js。迁移使用锁定的 Wrangler 4.171.0 执行 `wrangler d1 migrations apply ashare-cycle-research --remote --config pages/wrangler.json`，在新环境先运行 `wrangler queues create ashare-market-collection` 创建队列。用 `wrangler deploy --config pages/market/wrangler.json` 发布采集端，再运行 `wrangler deploy --config pages/clock/wrangler.json` 发布报告定时器，然后切换到 pages 目录执行 `wrangler pages deploy --branch main`。不能将包含 D1 数据、凭据、个人笔记的文件上传为静态资源。
 
 验证生产环境可运行 `python pages/collector.py --verify`。它验证免登录浏览、私人数据隔离、管理员登录与退出后的只读权限。此验证脚本需在保存管理凭据的本机 Python 环境中运行。生产采集程序由 Cloudflare Workers 执行。
 
