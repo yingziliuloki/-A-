@@ -4,3 +4,14 @@ pages/out/
 .wrangler/
 *.clixml
 __pycache__/
+node_modules/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.log
